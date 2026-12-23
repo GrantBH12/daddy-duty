@@ -72,8 +72,8 @@ The app uses **magic-link authentication** — no passwords. Users receive an em
 | Person | Role |
 |--------|------|
 | Grant (you) | Primary user |
-| Partner | Partner — can view/share the app |
-| GC | GC — future restricted view (Phase D roadmap) |
+| Partner | Can view/share the app |
+| GC | Future restricted view (Phase D roadmap) |
 
 Each user has their own cloud-synced data row. The app is private by default; the auth overlay blocks access until signed in.
 
@@ -240,7 +240,7 @@ The app has a full branded design system living in `brand/`.
 - Expand library from 191 → 365 cards (174 remaining; newborn phase is priority)
 - Partner label personalization ("Parenthood Toolkit" section name via user settings)
 
-### Phase D — GC Mode (GC)
+### Phase D — GC Mode
 - Restricted view: no financial data, no journal
 - Check-in widget (how are you feeling today?)
 - Appointment log she can fill in
