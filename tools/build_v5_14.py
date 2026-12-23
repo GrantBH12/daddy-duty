@@ -23,7 +23,7 @@ This script does NOT commit, push or deploy. Merging the result does.
 import os, re, shutil, subprocess, sys
 sys.stdout.reconfigure(line_buffering=True)
 
-V5_13_COMMIT = 'df494dd3f322021e8d6f4e644b7ab137b794b22d'
+V5_13_COMMIT = '6b04e587c70909eeec4baaa750cd4a3e3dc88111'
 PREV, OUT = 'daddy-duty-v5_13.html', 'daddy-duty-v5_14.html'
 
 
