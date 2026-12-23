@@ -2007,6 +2007,7 @@
       <div class="settings-row" style="flex-direction:column;align-items:flex-start;gap:8px;">
         <div style="font-size:12px;color:var(--ink-soft);line-height:1.6;">Your data syncs to the cloud when you’re signed in. Export a backup file as an extra safeguard.</div>
         <button class="tiny-btn primary" onclick="exportBackup()" style="font-size:11px;">↓ Export backup file</button>
+        <button class="tiny-btn" id="old-data-btn" onclick="downloadOldData()" style="font-size:11px;display:none;">↓ Download data from before the reset</button>
       </div>
       <div class="settings-row" style="flex-direction:column;align-items:flex-start;gap:8px;margin-top:8px;">
         <label class="settings-field-label">Import from file</label>
@@ -2160,17 +2161,17 @@ function setSyncBase(local, cloud) {
   catch (e) { console.warn('Could not store sync base:', e); }
 }
 
-// → 'push' | 'adopt' | 'same' | 'conflict'
+// → 'push' | 'adopt' | 'same' | 'conflict' | 'wait'
 function decideSync(local, cloud, base) {
-  if (!cloud || !Array.isArray(cloud.tasks)) return 'push';
+  const blankDevice = local.settings.onboardingDone !== true; // nothing entered here yet
+  if (!cloud || !Array.isArray(cloud.tasks)) return blankDevice ? 'wait' : 'push';
   const lf = contentFingerprint(local), cf = contentFingerprint(cloud);
   if (lf === cf) return 'same';
-  if (local.settings.onboardingDone !== true) return 'adopt'; // nothing entered on this device yet
+  if (blankDevice) return 'adopt';
   if (!base) return 'conflict';
   const changedHere = lf !== base.local, changedElsewhere = cf !== base.cloud;
   if (!changedElsewhere) return changedHere ? 'push' : 'same';
-  if (changedHere || cloud._syncV !== SYNC_VERSION) return 'conflict'; // older versions overwrite blindly
-  return 'adopt';
+  return changedHere ? 'conflict' : 'adopt';
 }
 
 async function syncWithCloud() {
@@ -2185,7 +2186,11 @@ async function syncWithCloud() {
       .eq('user_id', _authUser.id)
       .maybeSingle();
     if (error) throw error;
-    const cloud = row && row.data;
+    let cloud = row && row.data;
+    if (cloud && cloud._syncV !== SYNC_VERSION) { // from before the v5.14 reset
+      if (!setAside(OLD_CLOUD_KEY, JSON.stringify(cloud))) throw new Error('No room to set the old cloud copy aside');
+      cloud = null;
+    }
     const local = buildSnap();
     const action = decideSync(local, cloud, getSyncBase());
     if (action === 'push') {
@@ -2199,7 +2204,7 @@ async function syncWithCloud() {
       adoptCloud(cloud);
     } else if (action === 'same') {
       setSyncBase(contentFingerprint(local), contentFingerprint(cloud));
-    } else {
+    } else if (action === 'conflict') {
       showSyncConflict(local, cloud);
       return;
     }
@@ -2696,6 +2701,8 @@ function deleteAccount() {
     localStorage.removeItem('firstdad.snapshots');
     localStorage.removeItem(SYNC_BASE_KEY);
     localStorage.removeItem(SYNC_COPIES_KEY);
+    localStorage.removeItem(OLD_LOCAL_KEY);
+    localStorage.removeItem(OLD_CLOUD_KEY);
     localStorage.removeItem(LEGACY_KEY_V22);
     window.location.reload();
   }, 5000);
@@ -2836,6 +2843,8 @@ const SEED_TASKS = [
 ============================================================ */
 const STORAGE_KEY = 'firstdad.app.v2_3';
 const LEGACY_KEY_V22 = 'firstdad.todo.v2_2';
+const OLD_LOCAL_KEY = 'firstdad.before_reset_device';
+const OLD_CLOUD_KEY = 'firstdad.before_reset_cloud';
 /* ── DATES + STAGES ─────────────────────────────────────────────────────── */
 // Pregnancy is dated from 280 days before the due date. A day-5 embryo is
 // already 19 days along on transfer day, so the due date is 261 days later.
@@ -6587,6 +6596,7 @@ function openSettings(){
   if(td){td.value=(s.transferDateStr&&s.transferDateStr!=='unknown')?s.transferDateStr:'';}
   updateTransferHint(s.transferDateStr||'');
   document.getElementById('import-preview').style.display='none';
+  document.getElementById('old-data-btn').style.display=(localStorage.getItem(OLD_LOCAL_KEY)||localStorage.getItem(OLD_CLOUD_KEY))?'':'none';
   renderSnapshotsList();
   toggleGCField(s.familyPath||'gestational-surrogacy');
   const journeySec=document.getElementById('settings-journey-section');
@@ -7296,7 +7306,7 @@ function obTotal(){ return obRole === 'partner' ? OB_TOTAL_PARTNER : OB_TOTAL_IP
 
 function checkOnboarding() {
   if (!state.settings.onboardingDone && !state.settings.name) {
-    setTimeout(showOnboarding, 400);
+    setTimeout(() => { if (!state.settings.onboardingDone) showOnboarding(); }, 400);
   }
 }
 
@@ -7456,6 +7466,33 @@ function openJournalPrompt(){
   updateJournalHeader();
 }
 function go(id){window.location.hash=id==='home'?'':id;if(id!=='home')window.plausible('Module Open',{props:{screen:id}});screens.forEach(s=>{const el=document.getElementById(s);if(el)el.classList.toggle('active',s===id);});document.getElementById('homeBtn').classList.toggle('hidden',id==='home');window.scrollTo({top:0,behavior:'smooth'});if(id==='journal'){jView='list';renderJournal();updateJournalHeader();}if(id==='library'){libViewingDateStr=null;libBrowseMode=false;renderLibrary();}if(id==='bag'){setBagTab(bagTab);renderBag();}if(id==='shopping')renderShopping();}
+
+/* ── ONE-TIME RESET (v5.14) ───────────────────────────────────────────────
+   Data saved by earlier versions is set aside, not loaded. */
+function setAside(key, raw) {
+  if (localStorage.getItem(key)) return true; // keep the first copy
+  try { localStorage.setItem(key, raw); return true; } catch { return false; }
+}
+(function resetOnce() {
+  if (localStorage.getItem('firstdad.data_epoch') === '2') return;
+  const raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(LEGACY_KEY_V22);
+  localStorage.removeItem('firstdad.snapshots');
+  if (raw && !setAside(OLD_LOCAL_KEY, raw)) return; // no room for a copy: change nothing
+  localStorage.removeItem(STORAGE_KEY);
+  localStorage.removeItem(LEGACY_KEY_V22);
+  localStorage.setItem('firstdad.data_epoch', '2');
+})();
+function downloadOldData() {
+  [[OLD_LOCAL_KEY, 'device'], [OLD_CLOUD_KEY, 'cloud']].forEach(([key, from]) => {
+    const raw = localStorage.getItem(key);
+    if (!raw) return;
+    const url = URL.createObjectURL(new Blob([raw], { type: 'application/json' }));
+    const a = document.createElement('a');
+    a.href = url; a.download = `daddy-duty-before-reset-${from}.json`;
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 100);
+  });
+}
 
 /* INIT */
 loadPrefs();
