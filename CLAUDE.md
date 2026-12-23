@@ -173,7 +173,8 @@ CREATE POLICY "own_row" ON user_app_data
 - `syncWithCloud()` → reads the cloud row, then `decideSync()` returns `push`, `adopt`, `same` or `conflict`
 - Decisions compare `contentFingerprint()` values with the ones stored at the last sync (`firstdad.sync_base`), never save times: opening the app saves, so `_savedAt` can't show who has newer work
 - `conflict` → `#sync-modal` asks; both copies are kept in `firstdad.sync_copies`; `combineSnaps()` merges them. Nothing is replaced without a choice
-- `_syncV: 2` marks rows written by this scheme, so an overwrite by an older app version is treated as a conflict
+- `_syncV: 2` marks rows written by this scheme. Rows without it predate the v5.14 reset: they are set aside in `firstdad.before_reset_cloud` and treated as empty
+- v5.14 resets each device once (`firstdad.data_epoch`), keeping the old data in `firstdad.before_reset_device`. A device where setup isn't finished never pushes
 - If Supabase credentials are placeholder values, the app silently runs localStorage-only
 - `getSB()` guard uses `SUPABASE_URL.startsWith('https://')` — do not change this to a string comparison
 
@@ -520,4 +521,4 @@ Streak pill was removed from the topbar in v4.2 — it lives inside the card's `
 - v5.11 — Source attribution in library card view: SOURCE_MAP wired into `renderLibCard()` — shows source type, label, and "Continue reading" external link for cards with citation data
 - v5.12 — Today's Card enhancements: source attribution in reading expand section; 4th card item (Recommended task) with urgency labels (Overdue / This week / Due soon / Up next); track diversity in daily draw (avoid same-track two days running)
 - v5.13 — The Surfacing Engine: `buildSurfaceContext()` computes all signals once; `scoreCard()` replaces first-match card selection with multi-signal scoring (week match, unread, track diversity penalty, milestone affinity); `scoreQuestion()` ensures setup questions surface before milestone check-ins when profile fields are null; `JOURNAL_PROMPTS_BY_TRACK` maps 8 tracks to thematic prompts (resolved via resolveTokens); nudge engine gains 4th condition (overdue tasks); `renderLibBrowse()` sorts unread cards first by score, read cards second
-- v5.14 — Trustworthy dates, sync and backups: no placeholder due date; new stage between transfer and confirmed pregnancy; content-based sync that asks before replacing work; complete backups and snapshots; home card no longer breaks once a journal entry exists. Build script no longer deploys: open a pull request, merging it deploys
+- v5.14 — Trustworthy dates, sync and backups: no placeholder due date; new stage between transfer and confirmed pregnancy; content-based sync that asks before replacing work; complete backups and snapshots; home card no longer breaks once a journal entry exists. One-time data reset. Build script no longer deploys: open a pull request, merging it deploys

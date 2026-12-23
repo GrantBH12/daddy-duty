@@ -14,6 +14,8 @@ Changes:
   5. Sync compares content instead of clocks and asks before replacing work.
   6. Home card no longer breaks once a journal entry exists.
   7. Neutral example names.
+  8. One-time reset: v5.14 starts blank on every device. The earlier data is
+     set aside in the browser and can be downloaded from Settings.
 
 This script does NOT commit, push or deploy. Merging the result does.
 """
@@ -374,17 +376,17 @@ function setSyncBase(local, cloud) {
   catch (e) { console.warn('Could not store sync base:', e); }
 }
 
-// → 'push' | 'adopt' | 'same' | 'conflict'
+// → 'push' | 'adopt' | 'same' | 'conflict' | 'wait'
 function decideSync(local, cloud, base) {
-  if (!cloud || !Array.isArray(cloud.tasks)) return 'push';
+  const blankDevice = local.settings.onboardingDone !== true; // nothing entered here yet
+  if (!cloud || !Array.isArray(cloud.tasks)) return blankDevice ? 'wait' : 'push';
   const lf = contentFingerprint(local), cf = contentFingerprint(cloud);
   if (lf === cf) return 'same';
-  if (local.settings.onboardingDone !== true) return 'adopt'; // nothing entered on this device yet
+  if (blankDevice) return 'adopt';
   if (!base) return 'conflict';
   const changedHere = lf !== base.local, changedElsewhere = cf !== base.cloud;
   if (!changedElsewhere) return changedHere ? 'push' : 'same';
-  if (changedHere || cloud._syncV !== SYNC_VERSION) return 'conflict'; // older versions overwrite blindly
-  return 'adopt';
+  return changedHere ? 'conflict' : 'adopt';
 }
 
 async function syncWithCloud() {
@@ -399,7 +401,11 @@ async function syncWithCloud() {
       .eq('user_id', _authUser.id)
       .maybeSingle();
     if (error) throw error;
-    const cloud = row && row.data;
+    let cloud = row && row.data;
+    if (cloud && cloud._syncV !== SYNC_VERSION) { // from before the v5.14 reset
+      if (!setAside(OLD_CLOUD_KEY, JSON.stringify(cloud))) throw new Error('No room to set the old cloud copy aside');
+      cloud = null;
+    }
     const local = buildSnap();
     const action = decideSync(local, cloud, getSyncBase());
     if (action === 'push') {
@@ -413,7 +419,7 @@ async function syncWithCloud() {
       adoptCloud(cloud);
     } else if (action === 'same') {
       setSyncBase(contentFingerprint(local), contentFingerprint(cloud));
-    } else {
+    } else if (action === 'conflict') {
       showSyncConflict(local, cloud);
       return;
     }
@@ -601,7 +607,8 @@ function combineSnaps(x, y) {
 """.lstrip())
 patch("    localStorage.removeItem('firstdad.snapshots');\n",
       "    localStorage.removeItem('firstdad.snapshots');\n"
-      "    localStorage.removeItem(SYNC_BASE_KEY);\n    localStorage.removeItem(SYNC_COPIES_KEY);\n")
+      "    localStorage.removeItem(SYNC_BASE_KEY);\n    localStorage.removeItem(SYNC_COPIES_KEY);\n"
+      "    localStorage.removeItem(OLD_LOCAL_KEY);\n    localStorage.removeItem(OLD_CLOUD_KEY);\n")
 patch('<div class="picker-backdrop" id="settings-backdrop"', """<div class="picker-backdrop" id="sync-backdrop"></div>
 <div class="picker-modal" id="sync-modal" role="dialog" aria-modal="true" aria-labelledby="sync-title" style="max-width:520px;">
   <div class="picker-header"><h3 id="sync-title">Two copies <em>don't match</em></h3></div>
@@ -623,7 +630,51 @@ patch('<div class="picker-backdrop" id="settings-backdrop"', """<div class="pick
 <div class="picker-backdrop" id="settings-backdrop\"""")
 print('  - Sync')
 
-# ── 5. Write, then check ──────────────────────────────────────────────────────
+# ── 5. One-time reset ─────────────────────────────────────────────────────────
+patch("/* INIT */\nloadPrefs();\n", r"""
+/* ── ONE-TIME RESET (v5.14) ───────────────────────────────────────────────
+   Data saved by earlier versions is set aside, not loaded. */
+function setAside(key, raw) {
+  if (localStorage.getItem(key)) return true; // keep the first copy
+  try { localStorage.setItem(key, raw); return true; } catch { return false; }
+}
+(function resetOnce() {
+  if (localStorage.getItem('firstdad.data_epoch') === '2') return;
+  const raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(LEGACY_KEY_V22);
+  localStorage.removeItem('firstdad.snapshots');
+  if (raw && !setAside(OLD_LOCAL_KEY, raw)) return; // no room for a copy: change nothing
+  localStorage.removeItem(STORAGE_KEY);
+  localStorage.removeItem(LEGACY_KEY_V22);
+  localStorage.setItem('firstdad.data_epoch', '2');
+})();
+function downloadOldData() {
+  [[OLD_LOCAL_KEY, 'device'], [OLD_CLOUD_KEY, 'cloud']].forEach(([key, from]) => {
+    const raw = localStorage.getItem(key);
+    if (!raw) return;
+    const url = URL.createObjectURL(new Blob([raw], { type: 'application/json' }));
+    const a = document.createElement('a');
+    a.href = url; a.download = `daddy-duty-before-reset-${from}.json`;
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 100);
+  });
+}
+
+/* INIT */
+loadPrefs();
+""".lstrip())
+patch("const LEGACY_KEY_V22 = 'firstdad.todo.v2_2';",
+      "const LEGACY_KEY_V22 = 'firstdad.todo.v2_2';\n"
+      "const OLD_LOCAL_KEY = 'firstdad.before_reset_device';\nconst OLD_CLOUD_KEY = 'firstdad.before_reset_cloud';")
+patch("""↓ Export backup file</button>
+""", """↓ Export backup file</button>
+        <button class="tiny-btn" id="old-data-btn" onclick="downloadOldData()" style="font-size:11px;display:none;">↓ Download data from before the reset</button>
+""")
+patch("  renderSnapshotsList();\n  toggleGCField(", "  document.getElementById('old-data-btn').style.display=(localStorage.getItem(OLD_LOCAL_KEY)||localStorage.getItem(OLD_CLOUD_KEY))?'':'none';\n  renderSnapshotsList();\n  toggleGCField(")
+# The cloud copy may arrive before the setup dialog's delay is over
+patch("    setTimeout(showOnboarding, 400);", "    setTimeout(() => { if (!state.settings.onboardingDone) showOnboarding(); }, 400);")
+print('  - One-time reset')
+
+# ── 6. Write, then check ──────────────────────────────────────────────────────
 for gone in ("dueDateStr||'2027-05-10'", "May 10, 2027", "pushToCloud", "restoreStateFromObject", "appVersion:'v5.13'"):
     assert gone not in src, f'{gone!r} still present'
 
